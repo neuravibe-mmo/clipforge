@@ -56,23 +56,23 @@ const videoModeOptions = [
 ];
 
 // recipe-editor display labels for compose enums (bilingual data like the preset libraries, not i18n keys)
-const BGM_LABELS: Record<string, { zh: string; en: string }> = {
-  none: { zh: "无", en: "None" },
-  upbeat: { zh: "轻快", en: "Upbeat" },
-  chill: { zh: "舒缓", en: "Chill" },
-  energetic: { zh: "动感", en: "Energetic" },
-  emotional: { zh: "情感", en: "Emotional" },
+const BGM_LABELS: Record<string, { zh: string; en: string; vi: string }> = {
+  none: { zh: "无", en: "None", vi: "Không nhạc" },
+  upbeat: { zh: "轻快", en: "Upbeat", vi: "Vui tươi" },
+  chill: { zh: "舒缓", en: "Chill", vi: "Thư giãn" },
+  energetic: { zh: "动感", en: "Energetic", vi: "Sôi động" },
+  emotional: { zh: "情感", en: "Emotional", vi: "Cảm xúc" },
 };
-const QUALITY_LABELS: Record<string, { zh: string; en: string }> = {
-  fast: { zh: "快速", en: "Fast" },
-  standard: { zh: "标准", en: "Standard" },
-  hd: { zh: "高清", en: "HD" },
+const QUALITY_LABELS: Record<string, { zh: string; en: string; vi: string }> = {
+  fast: { zh: "快速", en: "Fast", vi: "Nhanh" },
+  standard: { zh: "标准", en: "Standard", vi: "Tiêu chuẩn" },
+  hd: { zh: "高清", en: "HD", vi: "HD" },
 };
-const CAPTION_LABELS: Record<CaptionPresetId, { zh: string; en: string }> = {
-  standard: { zh: "标准", en: "Standard" },
-  bold: { zh: "大字冲击", en: "Bold" },
-  minimal: { zh: "极简", en: "Minimal" },
-  karaoke: { zh: "卡拉OK", en: "Karaoke" },
+const CAPTION_LABELS: Record<CaptionPresetId, { zh: string; en: string; vi: string }> = {
+  standard: { zh: "标准", en: "Standard", vi: "Tiêu chuẩn" },
+  bold: { zh: "大字冲击", en: "Bold", vi: "Chữ to nổi bật" },
+  minimal: { zh: "极简", en: "Minimal", vi: "Tối giản" },
+  karaoke: { zh: "卡拉OK", en: "Karaoke", vi: "Karaoke" },
 };
 // shot-type → i18n key for the camera-plan selects
 const SHOT_LABEL_KEYS: Record<string, string> = {
@@ -483,7 +483,7 @@ export default function NewProjectPage() {
   const pickedViralTpl = selectedTemplateId ? templates.find((x) => x.id === selectedTemplateId) : null;
   const pickedTemplateNames = [
     pickedViralTpl?.name,
-    pickedAdTpl ? (locale === "zh" ? pickedAdTpl.name.zh : pickedAdTpl.name.en) : null,
+    pickedAdTpl ? (locale === "zh" ? pickedAdTpl.name.zh : locale === "vi" ? (pickedAdTpl.name.vi ?? pickedAdTpl.name.en) : pickedAdTpl.name.en) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1239,7 +1239,7 @@ export default function NewProjectPage() {
                             : "border-primary/30 bg-primary/5 text-foreground hover:border-primary/60"
                         }`}
                       >
-                        {tpl.emoji} {locale === "zh" ? tpl.name.zh : tpl.name.en}
+                        {tpl.emoji} {locale === "zh" ? tpl.name.zh : locale === "vi" ? (tpl.name.vi ?? tpl.name.en) : tpl.name.en}
                       </button>
                     ))}
                   </div>
@@ -1247,7 +1247,7 @@ export default function NewProjectPage() {
               })()}
               {/* group filter chips — a large library needs a browse taxonomy, not one endless scroll row */}
               <div className="flex flex-wrap items-center gap-1.5 mb-3">
-                {[{ id: "all" as const, name: { zh: "全部", en: "All" } }, ...AD_TEMPLATE_GROUPS].map((g) => (
+                {[{ id: "all" as const, name: { zh: "全部", en: "All", vi: "Tất cả" } }, ...AD_TEMPLATE_GROUPS].map((g) => (
                   <button
                     key={g.id}
                     onClick={() => setAdTemplateGroup(g.id)}
@@ -1257,7 +1257,7 @@ export default function NewProjectPage() {
                         : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
                     }`}
                   >
-                    {locale === "zh" ? g.name.zh : g.name.en}
+                    {locale === "zh" ? g.name.zh : locale === "vi" ? ((g.name as { zh: string; en: string; vi?: string }).vi ?? g.name.en) : g.name.en}
                     {g.id !== "all" && (
                       <span className="ml-1 opacity-60">{listAdTemplates({ group: g.id }).length}</span>
                     )}
@@ -1434,7 +1434,7 @@ export default function NewProjectPage() {
                         className={EDITOR_INPUT_CLS}
                       >
                         {AD_TEMPLATE_GROUPS.map((g) => (
-                          <option key={g.id} value={g.id}>{locale === "zh" ? g.name.zh : g.name.en}</option>
+                          <option key={g.id} value={g.id}>{locale === "zh" ? g.name.zh : locale === "vi" ? ((g.name as { zh: string; en: string; vi?: string }).vi ?? g.name.en) : g.name.en}</option>
                         ))}
                       </select>
                     </label>
@@ -1480,7 +1480,7 @@ export default function NewProjectPage() {
                         className={EDITOR_INPUT_CLS}
                       >
                         {CAPTION_PRESET_IDS.map((id) => (
-                          <option key={id} value={id}>{locale === "zh" ? CAPTION_LABELS[id].zh : CAPTION_LABELS[id].en}</option>
+                          <option key={id} value={id}>{locale === "zh" ? CAPTION_LABELS[id].zh : locale === "vi" ? CAPTION_LABELS[id].vi : CAPTION_LABELS[id].en}</option>
                         ))}
                       </select>
                     </label>
@@ -1496,7 +1496,7 @@ export default function NewProjectPage() {
                         className={EDITOR_INPUT_CLS}
                       >
                         {AD_TEMPLATE_EDIT_VOCAB.bgm.map((b) => (
-                          <option key={b} value={b}>{locale === "zh" ? BGM_LABELS[b]?.zh ?? b : BGM_LABELS[b]?.en ?? b}</option>
+                          <option key={b} value={b}>{locale === "zh" ? (BGM_LABELS[b]?.zh ?? b) : locale === "vi" ? (BGM_LABELS[b]?.vi ?? b) : (BGM_LABELS[b]?.en ?? b)}</option>
                         ))}
                       </select>
                     </label>
@@ -1517,7 +1517,7 @@ export default function NewProjectPage() {
                       >
                         <option value="">{t("adTplComposeQualityDefault")}</option>
                         {AD_TEMPLATE_EDIT_VOCAB.quality.map((q) => (
-                          <option key={q} value={q}>{locale === "zh" ? QUALITY_LABELS[q]?.zh ?? q : QUALITY_LABELS[q]?.en ?? q}</option>
+                          <option key={q} value={q}>{locale === "zh" ? (QUALITY_LABELS[q]?.zh ?? q) : locale === "vi" ? (QUALITY_LABELS[q]?.vi ?? q) : (QUALITY_LABELS[q]?.en ?? q)}</option>
                         ))}
                       </select>
                     </label>
@@ -1594,7 +1594,7 @@ export default function NewProjectPage() {
                     }`}
                   >
                     <span className={`text-sm font-medium ${selectedAdTemplateId === CUSTOM_AD_TEMPLATE_ID ? "text-primary" : "text-foreground"}`}>
-                      {customAdTemplate.emoji} {locale === "zh" ? customAdTemplate.name.zh : customAdTemplate.name.en}
+                      {customAdTemplate.emoji} {locale === "zh" ? customAdTemplate.name.zh : locale === "vi" ? (customAdTemplate.name.vi ?? customAdTemplate.name.en) : customAdTemplate.name.en}
                       <span className="ml-1 text-[10px] px-1 py-0.5 rounded bg-primary/15 text-primary align-middle">AI</span>
                       {/* save-for-reuse chip (span, not button — cards are buttons already) */}
                       {!aiTplSaved && (
@@ -1607,7 +1607,7 @@ export default function NewProjectPage() {
                       )}
                     </span>
                     <span className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">
-                      {locale === "zh" ? customAdTemplate.tagline.zh : customAdTemplate.tagline.en}
+                      {locale === "zh" ? customAdTemplate.tagline.zh : locale === "vi" ? (customAdTemplate.tagline.vi ?? customAdTemplate.tagline.en) : customAdTemplate.tagline.en}
                     </span>
                   </button>
                 )}
@@ -1630,13 +1630,13 @@ export default function NewProjectPage() {
                         }`}
                       >
                         <span className={`text-sm font-medium ${selectedAdTemplateId === tpl.id ? "text-primary" : "text-foreground"}`}>
-                          {tpl.emoji} {locale === "zh" ? tpl.name.zh : tpl.name.en}
+                          {tpl.emoji} {locale === "zh" ? tpl.name.zh : locale === "vi" ? (tpl.name.vi ?? tpl.name.en) : tpl.name.en}
                           <span className="ml-1 text-[10px] px-1 py-0.5 rounded bg-primary/15 text-primary align-middle">
                             {t("adTemplateMine")}
                           </span>
                         </span>
                         <span className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">
-                          {locale === "zh" ? tpl.tagline.zh : tpl.tagline.en}
+                          {locale === "zh" ? tpl.tagline.zh : locale === "vi" ? (tpl.tagline.vi ?? tpl.tagline.en) : tpl.tagline.en}
                         </span>
                         <span
                           onClick={(e) => { e.stopPropagation(); deleteMyTemplate(tpl.id); }}
@@ -1658,7 +1658,7 @@ export default function NewProjectPage() {
                     }`}
                   >
                     <span className={`text-sm font-medium ${selectedAdTemplateId === tpl.id ? "text-primary" : "text-foreground"}`}>
-                      {tpl.emoji} {locale === "zh" ? tpl.name.zh : tpl.name.en}
+                      {tpl.emoji} {locale === "zh" ? tpl.name.zh : locale === "vi" ? (tpl.name.vi ?? tpl.name.en) : tpl.name.en}
                       {category && tpl.goodFor?.includes(category as AdTemplateCategory) && (
                         <span className="ml-1 text-[10px] px-1 py-0.5 rounded bg-primary/15 text-primary align-middle">
                           {t("adTemplateGoodMatch")}
@@ -1666,7 +1666,7 @@ export default function NewProjectPage() {
                       )}
                     </span>
                     <span className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">
-                      {locale === "zh" ? tpl.tagline.zh : tpl.tagline.en}
+                      {locale === "zh" ? tpl.tagline.zh : locale === "vi" ? (tpl.tagline.vi ?? tpl.tagline.en) : tpl.tagline.en}
                     </span>
                   </button>
                 ))}

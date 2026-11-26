@@ -80,10 +80,10 @@ const styleTypeMap: Record<string, string> = {
 
 // Backend styleType → short display name (for variation-slot summaries; kept local to avoid pulling the prompt engine into the client bundle)
 const styleDisplayNames: Record<string, string> = {
-  pain_point: "痛点式",
-  scene: "场景种草",
-  comparison: "对比实测",
-  story: "剧情带货",
+  pain_point: "Điểm đau",
+  scene: "Gieo hạt cảnh",
+  comparison: "So sánh thực tế",
+  story: "Kịch bản bán hàng",
 };
 
 // Batch task status (generating=writing script; composing=matching visuals+compositing; done=all finished)
