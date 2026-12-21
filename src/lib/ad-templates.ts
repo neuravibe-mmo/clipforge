@@ -29,12 +29,12 @@ import { checkAdCompliance } from "@/lib/ad-compliance";
  * script style.
  */
 export const AD_TEMPLATE_GROUPS = [
-  { id: "product_show", name: { zh: "商品展示", en: "Product showcase", vi: "Trình diễn sản phẩm" } },
-  { id: "presenter", name: { zh: "真人讲解", en: "Presenter", vi: "Người dẫn thực tế" } },
-  { id: "story", name: { zh: "剧情叙事", en: "Story", vi: "Kịch bản" } },
-  { id: "lifestyle", name: { zh: "生活种草", en: "Lifestyle", vi: "Phong cách sống" } },
-  { id: "promo", name: { zh: "促销转化", en: "Promo", vi: "Khuyến mãi" } },
-  { id: "creative", name: { zh: "创意视觉", en: "Creative", vi: "Sáng tạo" } },
+  { id: "product_show", name: { zh: "商品展示", en: "Product showcase" } },
+  { id: "presenter", name: { zh: "真人讲解", en: "Presenter" } },
+  { id: "story", name: { zh: "剧情叙事", en: "Story" } },
+  { id: "lifestyle", name: { zh: "生活种草", en: "Lifestyle" } },
+  { id: "promo", name: { zh: "促销转化", en: "Promo" } },
+  { id: "creative", name: { zh: "创意视觉", en: "Creative" } },
 ] as const;
 export type AdTemplateGroupId = (typeof AD_TEMPLATE_GROUPS)[number]["id"];
 
@@ -45,9 +45,9 @@ export interface AdTemplate {
   id: string;
   /** Compact card marker used when no looping preview is available. */
   emoji: string;
-  name: { zh: string; en: string; vi?: string };
+  name: { zh: string; en: string };
   /** One-line selling-point pitch (Liblib card syntax: benefits in the title) */
-  tagline: { zh: string; en: string; vi?: string };
+  tagline: { zh: string; en: string };
   /** Browse group (AD_TEMPLATE_GROUPS id) — the filter chip the card lives under */
   group: AdTemplateGroupId;
   /** Product categories this template shines for; omitted = works for anything */

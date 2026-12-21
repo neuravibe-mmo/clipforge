@@ -5,32 +5,16 @@ import { interpolate } from "./easing";
 export interface MotionConfig {
   name: string;
   label: string;
-  labelVi?: string;
   description: string;
-  descriptionVi?: string;
   // FFmpeg zoompan filter parameters
   getFilter: (width: number, height: number, duration: number) => string;
-}
-
-/** Get localized label for a motion config */
-export function motionLabel(m: MotionConfig, locale: string): string {
-  if (locale === "vi") return m.labelVi ?? m.label;
-  return m.label;
-}
-
-/** Get localized description for a motion config */
-export function motionDescription(m: MotionConfig, locale: string): string {
-  if (locale === "vi") return m.descriptionVi ?? m.description;
-  return m.description;
 }
 
 export const MOTIONS: Record<string, MotionConfig> = {
   zoom_in_slow: {
     name: "zoom_in_slow",
     label: "缓慢放大",
-    labelVi: "Zoom vào từ từ",
     description: "从全景缓慢放大到商品细节",
-    descriptionVi: "Zoom từ từ từ toàn cảnh vào chi tiết sản phẩm",
     getFilter: (w, h, d) => {
       const fps = 30;
       const frames = d * fps;
@@ -41,9 +25,7 @@ export const MOTIONS: Record<string, MotionConfig> = {
   zoom_out_slow: {
     name: "zoom_out_slow",
     label: "缓慢缩小",
-    labelVi: "Thu nhỏ từ từ",
     description: "从商品细节缓慢缩小到全景",
-    descriptionVi: "Thu nhỏ từ từ từ chi tiết sản phẩm ra toàn cảnh",
     getFilter: (w, h, d) => {
       const fps = 30;
       const frames = d * fps;
@@ -54,9 +36,7 @@ export const MOTIONS: Record<string, MotionConfig> = {
   pan_left: {
     name: "pan_left",
     label: "左移",
-    labelVi: "Pan trái",
     description: "镜头从右向左平移展示商品",
-    descriptionVi: "Máy quay di chuyển từ phải sang trái để hiển thị sản phẩm",
     getFilter: (w, h, d) => {
       const fps = 30;
       const frames = d * fps;
@@ -66,9 +46,7 @@ export const MOTIONS: Record<string, MotionConfig> = {
   pan_right: {
     name: "pan_right",
     label: "右移",
-    labelVi: "Pan phải",
     description: "镜头从左向右平移展示商品",
-    descriptionVi: "Máy quay di chuyển từ trái sang phải để hiển thị sản phẩm",
     getFilter: (w, h, d) => {
       const fps = 30;
       const frames = d * fps;
@@ -78,9 +56,7 @@ export const MOTIONS: Record<string, MotionConfig> = {
   ken_burns: {
     name: "ken_burns",
     label: "肯伯恩斯",
-    labelVi: "Ken Burns",
     description: "经典纪录片效果，缓慢放大同时轻微平移",
-    descriptionVi: "Hiệu ứng phim tài liệu kinh điển, zoom chậm đồng thời dịch nhẹ",
     getFilter: (w, h, d) => {
       const fps = 30;
       const frames = d * fps;
@@ -94,21 +70,18 @@ export const MOTIONS: Record<string, MotionConfig> = {
   bounce: {
     name: "bounce",
     label: "弹跳",
-    labelVi: "Nảy vào",
     description: "商品从小到大弹入画面",
-    descriptionVi: "Sản phẩm nảy từ nhỏ đến lớn vào khung hình",
     getFilter: (w, h, d) => {
       const fps = 30;
       const frames = d * fps;
       return `zoompan=z='if(lt(on,${Math.floor(frames * 0.3)}),1+on*0.02,if(lt(on,${Math.floor(frames * 0.5)}),1.6-(on-${Math.floor(frames * 0.3)})*0.01,1.4))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${w}x${h}:fps=${fps}`;
     },
   },
+  // static: no camera motion, just hold the frame for the given duration (output format matches other motion effects so it can be concatenated with them)
   static: {
     name: "static",
     label: "静止",
-    labelVi: "Tĩnh",
     description: "画面定格，无运镜",
-    descriptionVi: "Hình ảnh đứng yên, không chuyển động máy quay",
     getFilter: (w, h, d) => {
       const fps = 30;
       const frames = d * fps;

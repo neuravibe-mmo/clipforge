@@ -21,9 +21,7 @@ export type TransitionMode =
 export interface TransitionConfig {
   mode: TransitionMode;
   label: string;
-  labelVi?: string;
   description: string;
-  descriptionVi?: string;
   // models that support this transition mode
   supportedModels: string[];
 }
@@ -33,9 +31,7 @@ export const TRANSITIONS: Record<TransitionMode, TransitionConfig> = {
   ai_start_end: {
     mode: "ai_start_end",
     label: "AI 智能过渡",
-    labelVi: "Chuyển cảnh AI thông minh",
     description: "提取前一片段最后一帧和后一片段首帧，用 AI 生成自然转场视频",
-    descriptionVi: "Trích xuất khung cuối và khung đầu, dùng AI tạo video chuyển cảnh tự nhiên",
     supportedModels: [
       // Seedance 2.0 (supports start frame image + end frame last_image)
       "bytedance/seedance-2.0/image-to-video",
@@ -59,9 +55,7 @@ export const TRANSITIONS: Record<TransitionMode, TransitionConfig> = {
   ai_reference: {
     mode: "ai_reference",
     label: "AI 参考过渡",
-    labelVi: "Chuyển cảnh AI tham chiếu",
     description: "将前一片段最后一帧作为参考图，生成下一个片段时自动衔接",
-    descriptionVi: "Dùng khung cuối đoạn trước làm tham chiếu, tự động nối liền khi tạo đoạn tiếp theo",
     supportedModels: [
       // Kling 3.0 O3 series (latest)
       "kwaivgi/kling-video-o3-pro/reference-to-video",
@@ -87,17 +81,13 @@ export const TRANSITIONS: Record<TransitionMode, TransitionConfig> = {
   direct_concat: {
     mode: "direct_concat",
     label: "直接拼接",
-    labelVi: "Ghép trực tiếp",
     description: "硬切，无转场效果",
-    descriptionVi: "Cắt cứng, không có hiệu ứng chuyển cảnh",
     supportedModels: [],
   },
   ffmpeg_fade: {
     mode: "ffmpeg_fade",
     label: "淡入淡出",
-    labelVi: "Mờ dần",
     description: "FFmpeg 淡入淡出效果（保底方案）",
-    descriptionVi: "Hiệu ứng mờ dần FFmpeg (phương án dự phòng)",
     supportedModels: [],
   },
 };

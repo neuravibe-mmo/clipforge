@@ -184,70 +184,63 @@ export function buildCreditsManifest(
   };
 }
 
-const KIND_LABEL: Record<string, { zh: string; en: string; vi: string }> = {
-  image: { zh: "图片", en: "Image", vi: "Hình ảnh" },
-  video: { zh: "视频", en: "Video", vi: "Video" },
-  audio: { zh: "音频", en: "Audio", vi: "Âm thanh" },
-  unknown: { zh: "素材", en: "Asset", vi: "Tư liệu" },
+const KIND_LABEL: Record<string, { zh: string; en: string }> = {
+  image: { zh: "图片", en: "Image" },
+  video: { zh: "视频", en: "Video" },
+  audio: { zh: "音频", en: "Audio" },
+  unknown: { zh: "素材", en: "Asset" },
 };
 
 /** Render the manifest as a human-readable Markdown report (paste into ad review / description / archives). */
-export function renderCreditsMarkdown(m: CreditsManifest, locale: "zh" | "en" | "vi" = "zh"): string {
+export function renderCreditsMarkdown(m: CreditsManifest, locale: "zh" | "en" = "zh"): string {
   const zh = locale === "zh";
-  const vi = locale === "vi";
   const lines: string[] = [];
-  lines.push(zh ? `# 素材授权清单 — ${m.project}` : vi ? `# Danh sách bản quyền tư liệu — ${m.project}` : `# Asset license manifest — ${m.project}`);
+  lines.push(zh ? `# 素材授权清单 — ${m.project}` : `# Asset license manifest — ${m.project}`);
   lines.push("");
   lines.push(
     zh
       ? `共 ${m.summary.total} 项素材：需署名 ${m.summary.needsAttribution} 项，需人工复核 ${m.summary.needsReview} 项。`
-      : vi
-      ? `Tổng ${m.summary.total} tư liệu: ${m.summary.needsAttribution} cần ghi nhận, ${m.summary.needsReview} cần kiểm tra thủ công.`
       : `${m.summary.total} asset(s): ${m.summary.needsAttribution} need attribution, ${m.summary.needsReview} need manual review.`
   );
   lines.push(
     m.summary.commercialSafe
       ? zh
         ? "✅ 未发现商用限制素材（NC/ND/未知许可为 0）。"
-        : vi
-        ? "✅ Không tìm thấy tư liệu bị hạn chế thương mại (0 NC/ND/không rõ)."
         : "✅ No commercially-restricted assets found (0 NC/ND/unknown licenses)."
       : zh
         ? "⚠️ 存在需人工复核的素材，投流前请确认或替换（见下方标注）。"
-        : vi
-        ? "⚠️ Có tư liệu cần kiểm tra thủ công; xác nhận hoặc thay thế trước khi chạy quảng cáo (xem bên dưới)."
         : "⚠️ Some assets need manual review; confirm or replace before running paid ads (flagged below)."
   );
   lines.push("");
 
   const attributions = [...m.items, ...(m.bgm ? [m.bgm] : [])].filter((i) => i.attributionLine);
   if (attributions.length > 0) {
-    lines.push(zh ? "## 需附署名（可直接复制到发布文案/简介）" : vi ? "## Cần ghi nhận (dán vào mô tả/chú thích)" : "## Required attributions (paste into caption/description)");
+    lines.push(zh ? "## 需附署名（可直接复制到发布文案/简介）" : "## Required attributions (paste into caption/description)");
     for (const a of attributions) lines.push(`- ${a.attributionLine}`);
     lines.push("");
   }
 
   const reviews = [...m.items, ...(m.bgm ? [m.bgm] : [])].filter((i) => i.risk === "review");
   if (reviews.length > 0) {
-    lines.push(zh ? "## 需人工复核" : vi ? "## Cần kiểm tra thủ công" : "## Needs manual review");
+    lines.push(zh ? "## 需人工复核" : "## Needs manual review");
     for (const r of reviews) {
-      const where = r.shotId >= 0 ? (zh ? `分镜 ${r.shotId + 1}` : vi ? `Phân cảnh ${r.shotId + 1}` : `Shot ${r.shotId + 1}`) : "BGM";
-      lines.push(`- ${where}: ${r.license || (zh ? "许可未知" : vi ? "không rõ giấy phép" : "license unknown")}${r.sourceUrl ? ` · ${r.sourceUrl}` : ""}`);
+      const where = r.shotId >= 0 ? (zh ? `分镜 ${r.shotId + 1}` : `Shot ${r.shotId + 1}`) : "BGM";
+      lines.push(`- ${where}: ${r.license || (zh ? "许可未知" : "license unknown")}${r.sourceUrl ? ` · ${r.sourceUrl}` : ""}`);
     }
     lines.push("");
   }
 
-  lines.push(zh ? "## 全部素材" : vi ? "## Tất cả tư liệu" : "## All assets");
+  lines.push(zh ? "## 全部素材" : "## All assets");
   const rows = [...m.items, ...(m.bgm ? [m.bgm] : [])];
   for (const i of rows) {
-    const where = i.shotId >= 0 ? (zh ? `分镜 ${i.shotId + 1}` : vi ? `Phân cảnh ${i.shotId + 1}` : `Shot ${i.shotId + 1}`) : "BGM";
-    const kind = KIND_LABEL[i.kind]?.[locale as "zh" | "en" | "vi"] ?? i.kind;
+    const where = i.shotId >= 0 ? (zh ? `分镜 ${i.shotId + 1}` : `Shot ${i.shotId + 1}`) : "BGM";
+    const kind = KIND_LABEL[i.kind]?.[locale] ?? i.kind;
     const bits = [where, kind];
     if (i.provider) bits.push(i.provider);
     if (i.author) bits.push(i.author);
     if (i.license) bits.push(i.license);
     if (i.sourceUrl) bits.push(i.sourceUrl);
-    lines.push(`- ${bits.join(" · ")}${i.note ? ` — ${i.note[locale as "zh" | "en"] ?? ""}` : ""}`);
+    lines.push(`- ${bits.join(" · ")}${i.note ? ` — ${i.note[locale]}` : ""}`);
   }
   lines.push("");
   return lines.join("\n");
