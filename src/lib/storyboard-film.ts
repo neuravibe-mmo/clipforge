@@ -44,6 +44,8 @@ export interface FilmModelChoice {
   model: string;
   /** The configured model this replaced, when the pipeline had to switch away from it */
   swappedFrom?: string;
+  /** True when a custom/relay model alias was kept verbatim via opt-in passthrough (issue #59) */
+  customPassthrough?: boolean;
 }
 
 /**
@@ -54,10 +56,20 @@ export interface FilmModelChoice {
  * people on a pricier model than the one sitting in their settings (issue #28). It stays a
  * swap — the pass genuinely cannot run without references — but `swappedFrom` makes it
  * reportable, so callers can show it and take consent before any money moves.
+ *
+ * When `opts?.allowCustomPassthrough` is enabled (issue #59, e.g. third-party video relays that
+ * expose non-canonical aliases without `/reference-to-video`), a non-empty configured alias is
+ * preserved verbatim and marked with `customPassthrough: true`.
  */
-export function resolveFilmModel(configured?: string | null): FilmModelChoice {
+export function resolveFilmModel(
+  configured?: string | null,
+  opts?: { allowCustomPassthrough?: boolean }
+): FilmModelChoice {
   const model = configured?.trim();
   if (model && model.includes("/reference-to-video")) return { model };
+  if (opts?.allowCustomPassthrough && model) {
+    return { model, customPassthrough: true };
+  }
   return { model: FILM_FALLBACK_MODEL, ...(model ? { swappedFrom: model } : {}) };
 }
 
@@ -106,6 +118,26 @@ export interface FilmSpendEstimate {
   maxUsd: number;
   /** 1 at the base tier; >1 where the tier was measured to cost more */
   tierMultiplier: number;
+}
+
+export interface FilmPreview {
+  previewKey: string;
+  prompt: string;
+  model: string;
+  swappedFrom?: string;
+  customPassthrough?: boolean;
+  platform: string;
+  width: number;
+  height: number;
+  seconds: number;
+  shotCount: number;
+  scriptSeconds: number;
+  modelMaxSeconds: number;
+  durationOverflow: boolean;
+  referenceImages: number;
+  referenceQuota: ReferenceQuotaCheck;
+  dialogueWarnings: DialogueDensityWarning[];
+  estimate?: FilmSpendEstimate;
 }
 
 /**
@@ -171,7 +203,10 @@ export function estimateFilmSpend(
   const round = (n: number) => Math.round(n * 10000) / 10000;
   const minUsd = round(unitUsd * seconds);
   const tierMultiplier = tierMultiplierFor(output?.width, output?.height);
-  return { unitUsd, seconds, minUsd, maxUsd: round(minUsd * tierMultiplier), tierMultiplier };
+  // 按美分向上显示上限，使确认卡上的费用与单次上限校验使用同一数值。
+  const maxTenThousandths = Math.round(unitUsd * seconds * tierMultiplier * 10000);
+  const maxUsd = Math.ceil(maxTenThousandths / 100) / 100;
+  return { unitUsd, seconds, minUsd, maxUsd, tierMultiplier };
 }
 
 /** Parse the platform's published price string into a number, tolerating absent/dirty values. */

@@ -1,17 +1,17 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.xixihhhh/clipforge",
-  "description": "Drive ClipForge's keyless short-video pipeline (script → free stock footage → free TTS → captions → BGM → FFmpeg compose) from any MCP client — one sentence or a product link becomes a finished vertical video.",
+  "description": "Drive ClipForge's keyless short-video & e-commerce pipeline (40 tools: script → stock/AI/local WanGP & ComfyUI footage → next-gen TTS → 10 kinetic overlay cards & depth matte → beat-sync → VLM visual critic → offline review.html → N×M variant matrix → Jianying/CapCut draft export) from any MCP client.",
   "repository": {
     "url": "https://github.com/xixihhhh/clipforge",
     "source": "github"
   },
-  "version": "0.1.8",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "clipforge-mcp",
-      "version": "0.1.8",
+      "version": "0.3.0",
       "transport": {
         "type": "stdio"
       },
