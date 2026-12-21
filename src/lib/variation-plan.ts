@@ -103,13 +103,17 @@ export function buildVariationPlan(opts: VariationPlanOpts): VariationSlot[] {
 }
 
 /** Human-readable one-liner for a slot (shown next to each batch task so the rotation is visible). */
-export function describeSlot(slot: VariationSlot, styleNames: Record<string, string> = {}, locale: "zh" | "en" = "zh"): string {
+export function describeSlot(slot: VariationSlot, styleNames: Record<string, string> = {}, locale: "zh" | "en" | "vi" = "zh"): string {
   const zh = locale === "zh";
-  const bits = [`${zh ? "钩子" : "Hook"}:${slot.hookName}`];
-  if (slot.styleType) bits.push(`${zh ? "风格" : "Style"}:${styleNames[slot.styleType] ?? slot.styleType}`);
-  if (slot.voiceLabel) bits.push(`${zh ? "音色" : "Voice"}:${slot.voiceLabel.split(" ·")[0]}`);
-  bits.push(slot.bgm ? `BGM:${slot.bgmMood}` : zh ? "无BGM" : "no BGM");
-  bits.push(slot.karaoke ? (zh ? "卡拉OK字幕" : "karaoke captions") : zh ? "短句卡字幕" : "card captions");
-  if (slot.durationOffset !== 0) bits.push(`${zh ? "时长" : "len"}${slot.durationOffset > 0 ? "+" : ""}${slot.durationOffset}s`);
+  const vi = locale === "vi";
+  const hookLabel = zh ? "钩子" : vi ? "Hook" : "Hook";
+  const styleLabel = zh ? "风格" : vi ? "Phong cách" : "Style";
+  const voiceLabel = zh ? "音色" : vi ? "Giọng" : "Voice";
+  const bits = [`${hookLabel}:${slot.hookName}`];
+  if (slot.styleType) bits.push(`${styleLabel}:${styleNames[slot.styleType] ?? slot.styleType}`);
+  if (slot.voiceLabel) bits.push(`${voiceLabel}:${slot.voiceLabel.split(" ·")[0]}`);
+  bits.push(slot.bgm ? `BGM:${slot.bgmMood}` : zh ? "无BGM" : vi ? "không nhạc nền" : "no BGM");
+  bits.push(slot.karaoke ? (zh ? "卡拉OK字幕" : vi ? "phụ đề karaoke" : "karaoke captions") : zh ? "短句卡字幕" : vi ? "phụ đề thẻ" : "card captions");
+  if (slot.durationOffset !== 0) bits.push(`${zh ? "时长" : vi ? "thời lượng" : "len"}${slot.durationOffset > 0 ? "+" : ""}${slot.durationOffset}s`);
   return bits.join(" · ");
 }

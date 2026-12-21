@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 import { writeFile, mkdir } from "fs/promises";
 import { join } from "path";
 import { getDataDir } from "@/lib/paths";
 import { getDb } from "@/lib/db";
-import { scripts, assets, compositions } from "@/lib/db/schema";
+import { scripts, assets, compositions, settings, projects } from "@/lib/db/schema";
 import { and, eq } from "drizzle-orm";
 import { createProvider } from "@/lib/providers";
 import { ProviderError } from "@/lib/providers/base";
@@ -19,7 +20,15 @@ import {
   parseUnitUsd,
   FILM_MAX_SECONDS,
 } from "@/lib/storyboard-film";
-import { fetchAtlasCatalog, getCachedAtlasEntry } from "@/lib/providers/atlas-catalog";
+import {
+  buildHeroShotPlan,
+  getHeroPreset,
+  listHeroPresets,
+  type HeroBeat,
+  type HeroReferenceInput,
+  type HeroShotPlanInput,
+} from "@/lib/omnimodal-hero";
+import { fetchAtlasCatalog } from "@/lib/providers/atlas-catalog";
 import { ATLAS_BASE_URL } from "@/lib/atlas-onekey";
 import { toRemoteUsableImage } from "@/lib/remote-image";
 import { probeMedia } from "@/lib/media-probe";
@@ -27,6 +36,34 @@ import { recordAiTask, updateAiTask } from "@/lib/ai-tasks";
 import { apiError, errText } from "@/lib/api-error";
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp|gif)$/i;
+
+/** Resolve whether custom relay model passthrough is enabled (request body > env > DB setting). */
+async function resolveRelayPassthrough(
+  db: ReturnType<typeof getDb>,
+  bodyFlag: boolean | undefined
+): Promise<boolean> {
+  if (typeof bodyFlag === "boolean") return bodyFlag;
+  const envVal = (process.env.CLIPFORGE_RELAY_PASSTHROUGH ?? "").trim().toLowerCase();
+  if (envVal === "1" || envVal === "true") return true;
+  try {
+    const rows = await db
+      .select()
+      .from(settings)
+      .where(eq(settings.key, "video_relay_passthrough"));
+    const row = Array.isArray(rows) ? rows[0] : undefined;
+    if (!row || typeof row !== "object" || !("value" in row)) return false;
+    const v = (row as { value?: unknown }).value;
+    if (typeof v === "boolean") return v;
+    if (typeof v === "number") return v === 1;
+    if (typeof v === "string") {
+      const s = v.trim().toLowerCase();
+      return s === "1" || s === "true";
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 /** A shot's usable keyframe IMAGE: an image asset's filePath, or a video asset's preserved keyframe */
 function shotKeyframe(asset: { filePath?: string | null; thumbnailPath?: string | null } | undefined): string | undefined {
@@ -54,7 +91,23 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return apiError(req, "无效的项目ID", "Invalid project id", 400);
     }
     const body = await req.json();
-    const { scriptId, provider: providerName, model, apiKey, baseUrl, options, characterSheetUrl, dryRun, spendCapUsd, acknowledgeOverCap } = body as {
+    const {
+      scriptId,
+      provider: providerName,
+      model,
+      apiKey,
+      baseUrl,
+      options,
+      characterSheetUrl,
+      dryRun,
+      spendCapUsd,
+      acknowledgeOverCap,
+      confirmedPreviewKey,
+      allowCustomModel,
+      heroShotMode,
+      heroPresetId,
+      omnimodalHero,
+    } = body as {
       scriptId?: string;
       provider?: string;
       model?: string;
@@ -69,7 +122,37 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       spendCapUsd?: number;
       /** Explicit go-ahead for a generation the cap would otherwise block */
       acknowledgeOverCap?: boolean;
+      confirmedPreviewKey?: string;
+      /** Keep a non-canonical custom/relay model alias verbatim instead of swapping to the fallback (issue #59) */
+      allowCustomModel?: boolean;
+      /** Opt-in 15-30s omnimodal single-pass Hero Shot mode (routes through buildHeroShotPlan) */
+      heroShotMode?: boolean;
+      /** Optional Hero Shot preset ID or model ID when heroShotMode is true */
+      heroPresetId?: string;
+      /** Explicit omnimodal Hero Shot configuration payload */
+      omnimodalHero?: Partial<HeroShotPlanInput>;
     };
+
+    const useHeroShot = heroShotMode === true || (Boolean(omnimodalHero) && typeof omnimodalHero === "object");
+    if (useHeroShot) {
+      return handleHeroShotFilm(req, {
+        projectId: id,
+        scriptId,
+        providerName,
+        model,
+        apiKey,
+        baseUrl,
+        options,
+        characterSheetUrl,
+        dryRun,
+        spendCapUsd,
+        acknowledgeOverCap,
+        confirmedPreviewKey,
+        heroPresetId,
+        omnimodalHero,
+      });
+    }
+
     if (!scriptId) {
       return apiError(req, "缺少 scriptId", "Missing scriptId", 400);
     }
@@ -103,33 +186,79 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     // the model that will actually be billed — resolved identically on both branches, so the
-    // preview names the same model the paid submit uses (issue #28)
-    const choice = resolveFilmModel(model);
+    // preview names the same model the paid submit uses (issue #28, #59)
+    const allowCustomPassthrough = await resolveRelayPassthrough(db, allowCustomModel);
+    const choice = resolveFilmModel(model, { allowCustomPassthrough });
     const fit = filmDurationFit(shots, choice.model);
 
-    if (dryRun) {
-      const prompt = buildStoryboardFilmPrompt(shots, script.characters, { characterSheet: !!characterSheetUrl });
-      const previewOpts = (options ?? {}) as { width?: number; height?: number };
-      const estimate = estimateFilmSpend(await unitPriceUsd(choice.model, baseUrl), fit.seconds, previewOpts);
-      // planned reference count: one keyframe per shot (+ the identity sheet when present) —
-      // computable before the grid pass has actually rendered the keyframes
+    if (providerName === "openai") {
+      return apiError(req, "当前 OpenAI 兼容视频接口只支持单图输入。请在素材页逐镜生成，再合成成片。",
+        "This OpenAI-compatible video adapter accepts a single input image. Generate individual shots on the Assets page and compose them there.", 400);
+    }
+    const platform = providerName || "atlas-cloud";
+    const configuredEndpoint = baseUrl?.trim() || (platform === "atlas-cloud" ? ATLAS_BASE_URL : "");
+    const url = URL.canParse(configuredEndpoint) ? new URL(configuredEndpoint) : undefined;
+    if (url) url.pathname = url.pathname.replace(/\/+$/, "");
+    const endpoint = url?.href || configuredEndpoint;
+    const opts = (options ?? {}) as { width?: number; height?: number };
+    const size = { width: opts.width ?? 720, height: opts.height ?? 1280 };
+    const prompt = buildStoryboardFilmPrompt(shots, script.characters, { characterSheet: !!characterSheetUrl });
+    const dialogueWarnings = dialogueDensityWarnings(shots);
+    const rawCap = Number(spendCapUsd);
+    const cap = Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 0;
+    const checkCap = cap > 0 && acknowledgeOverCap !== true;
+    if (dryRun || confirmedPreviewKey !== undefined || checkCap) {
+      // 只有官方线路有已核验的逐秒费率和分辨率倍率，中转价格需向服务商核实。
+      const official = platform === "atlas-cloud" && endpoint === ATLAS_BASE_URL;
+      let catalogIsCurrent = true;
+      const entries = official ? await fetchAtlasCatalog(ATLAS_BASE_URL, {
+        onStatus: (status) => { catalogIsCurrent = !status.fallback; },
+      }) : [];
+      const entry = entries.find((item) => item.model === choice.model);
+      const unitUsd = catalogIsCurrent ? parseUnitUsd(entry?.priceBase) : undefined;
+      const estimate = estimateFilmSpend(unitUsd, fit.seconds, size);
       const plannedRefs = shots.length + (characterSheetUrl ? 1 : 0);
-      return NextResponse.json({
+      const preview = {
         dryRun: true,
         prompt,
         shotCount: shots.length,
         seconds: fit.seconds,
         model: choice.model,
         ...(choice.swappedFrom && { swappedFrom: choice.swappedFrom }),
+        customPassthrough: Boolean(choice.customPassthrough),
         scriptSeconds: fit.scriptSeconds,
         modelMaxSeconds: fit.cap,
         durationOverflow: fit.overflow,
         referenceImages: plannedRefs,
         referenceQuota: referenceQuotaCheck(plannedRefs, choice.model),
-        dialogueWarnings: dialogueDensityWarnings(shots),
-        // undefined when the platform publishes no price — the UI must say "unknown", not "free"
+        dialogueWarnings,
+        ...size,
+        platform: url?.host || platform,
         ...(estimate && { estimate }),
-      });
+      };
+      // 只返回摘要。换平台、接入点、模型、分辨率、脚本或报价后，需要重新确认。
+      const confirmation = [
+        id, scriptId, platform, endpoint, cap, preview,
+        options?.fps, options?.seed, options?.motionStrength, options?.negativePrompt,
+      ];
+      const previewKey = createHash("sha256").update(JSON.stringify(confirmation)).digest("hex");
+      const reviewed = { ...preview, previewKey };
+      if (dryRun) return NextResponse.json(reviewed);
+      if (confirmedPreviewKey !== undefined && confirmedPreviewKey !== previewKey) {
+        return NextResponse.json({
+          code: "FILM_PREVIEW_CHANGED",
+          preview: reviewed,
+          error: errText(req, "生成设置或报价已变化，请核对新预览后再生成。", "The setup or estimate changed. Review the updated preview before generating."),
+        }, { status: 409 });
+      }
+      if (checkCap && !estimate) {
+        return apiError(req, `无法核实这条线路是否低于单次上限 $${cap}。请向服务商核对价格后明确确认。`,
+          `The rate for this endpoint is unknown. Check your provider's price and confirm the $${cap} spending limit override.`, 400);
+      }
+      if (checkCap && estimate && estimate.maxUsd > cap) {
+        return apiError(req, `预估花费最高 $${estimate.maxUsd.toFixed(2)}，超过单次上限 $${cap}。请调整生成设置或明确确认本次费用。`,
+          `The estimate of up to $${estimate.maxUsd.toFixed(2)} exceeds the $${cap} per-run cap. Adjust the settings or confirm the override.`, 400);
+      }
     }
 
     // pre-spend duration gate: a script longer than the chosen model can render comes back
@@ -185,35 +314,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         400
       );
     }
-    // spend gate: refuse a run whose estimate blows the caller's cap unless they said go anyway.
-    // Runs before the submit, so an over-cap generation costs nothing (issue #28).
-    const cap = Number(spendCapUsd);
-    if (Number.isFinite(cap) && cap > 0 && !acknowledgeOverCap) {
-      // compare the HIGH end: a floor-priced estimate is exactly what hid the real bill (issue #28)
-      const capOpts = (options ?? {}) as { width?: number; height?: number };
-      const estimate = estimateFilmSpend(await unitPriceUsd(choice.model, baseUrl), fit.seconds, capOpts);
-      if (estimate && estimate.maxUsd > cap) {
-        return apiError(
-          req,
-          `预估花费最高 $${estimate.maxUsd.toFixed(2)}（${choice.model} $${estimate.unitUsd}/秒 × ${estimate.seconds} 秒；当前分辨率档实测约为基准价的 ${estimate.tierMultiplier} 倍）超过你设置的单次上限 $${cap}——请调高上限、调低分辨率、换更便宜的模型，或缩短脚本`,
-          `Estimated up to $${estimate.maxUsd.toFixed(2)} (${choice.model} at $${estimate.unitUsd}/s x ${estimate.seconds}s; this resolution tier measured about ${estimate.tierMultiplier}x the base rate) exceeds your per-run cap of $${cap} — raise the cap, lower the resolution, pick a cheaper model, or shorten the script`,
-          400
-        );
-      }
-    }
-
     const referenceImageUrls = (await Promise.all(refInputs.map(toRemoteUsableImage))).filter(
       (u): u is string => !!u
     );
 
-    const prompt = buildStoryboardFilmPrompt(shots, script.characters, { characterSheet: !!characterSheetUrl });
     const duration = fit.seconds;
-    // lip-sync guardrail (advisory, never blocks): overstuffed lines drift out of sync near the
-    // end of a segment — surfaced so the UI/CLI can suggest trimming before the paid generation
-    const dialogueWarnings = dialogueDensityWarnings(shots);
-    const provider = createProvider({ name: providerName, apiKey, baseUrl: baseUrl ?? "" });
-
-    const opts = (options ?? {}) as { width?: number; height?: number };
+    const provider = createProvider({ name: providerName, apiKey, baseUrl: configuredEndpoint });
     const videoOptions = {
       ...(options ?? {}),
       modelId: choice.model,
@@ -222,10 +328,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       referenceImageUrls,
       duration,
       // portrait 720p unless the caller asked otherwise — maps to resolution+ratio provider-side
-      width: opts.width ?? 720,
-      height: opts.height ?? 1280,
+      ...size,
       // native speech IS the feature: dialogue lives in the prompt, audio must be on
       audioEnabled: true,
+      ...(choice.customPassthrough && { allowCustomPassthrough: true }),
     };
 
     // legacy single-phase path for providers without two-phase task support
@@ -292,19 +398,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 }
 
-/**
- * Published per-second price for a model, or undefined when the platform doesn't publish one.
- * The catalog endpoint is public (no key needed), so the free dryRun can price a run too.
- */
-async function unitPriceUsd(modelId: string, baseUrl?: string): Promise<number | undefined> {
-  try {
-    await fetchAtlasCatalog(baseUrl?.trim() || ATLAS_BASE_URL);
-    return parseUnitUsd(getCachedAtlasEntry(modelId)?.priceBase);
-  } catch {
-    return undefined; // pricing is advisory — never block a run because the catalog was unreachable
-  }
-}
-
 /** Download the generated film into the project's output dir and register it as a composition. */
 async function persistFilm(projectId: string, scriptId: string, videoUrl: string | undefined, model: string) {
   if (!videoUrl) throw new Error("生成完成但未返回视频地址");
@@ -335,4 +428,339 @@ async function persistFilm(projectId: string, scriptId: string, videoUrl: string
     })
     .returning();
   return { url: `/api/output/${projectId}/${fileName}`, compositionId: comp.id, fileName };
+}
+
+interface HeroShotRouteParams {
+  projectId: string;
+  scriptId?: string;
+  providerName?: string;
+  model?: string;
+  apiKey?: string;
+  baseUrl?: string;
+  options?: Record<string, unknown>;
+  characterSheetUrl?: string;
+  dryRun?: boolean;
+  spendCapUsd?: number;
+  acknowledgeOverCap?: boolean;
+  confirmedPreviewKey?: string;
+  heroPresetId?: string;
+  omnimodalHero?: Partial<HeroShotPlanInput>;
+}
+
+/**
+ * Opt-in 15–30s Omnimodal Single-Pass Hero Shot flow wired via `buildHeroShotPlan`.
+ * Supports both explicit `omnimodalHero` payloads and auto-deriving beats/references from
+ * an existing project + script in SQLite.
+ */
+async function handleHeroShotFilm(req: NextRequest, p: HeroShotRouteParams): Promise<NextResponse> {
+  const heroCfg = p.omnimodalHero ?? {};
+  const requestedPreset = (heroCfg.presetId || p.heroPresetId || p.model || "seedance-2.5-hero-30s").trim();
+  const preset = getHeroPreset(requestedPreset);
+  if (!preset) {
+    return apiError(
+      req,
+      `未知全模态主角大片预设「${requestedPreset}」，可选：${listHeroPresets().map((x) => x.id).join("、")}`,
+      `Unknown omnimodal hero preset "${requestedPreset}". Available: ${listHeroPresets().map((x) => x.id).join(", ")}`,
+      400
+    );
+  }
+
+  const db = getDb();
+  const [project] = await db.select().from(projects).where(eq(projects.id, p.projectId));
+  let script: typeof scripts.$inferSelect | undefined;
+  if (p.scriptId) {
+    [script] = await db
+      .select()
+      .from(scripts)
+      .where(and(eq(scripts.id, p.scriptId), eq(scripts.projectId, p.projectId)));
+    if (!script) return apiError(req, "脚本不存在", "Script not found", 404);
+  } else if (project) {
+    const scriptRows = await db.select().from(scripts).where(eq(scripts.projectId, p.projectId));
+    script = scriptRows.find((s) => s.selected) ?? scriptRows[0];
+  }
+
+  // Resolve timecoded beats: explicit payload > derived from script shots
+  let beats: HeroBeat[] = Array.isArray(heroCfg.beats) && heroCfg.beats.length > 0 ? heroCfg.beats : [];
+  if (beats.length === 0 && script && Array.isArray(script.shots) && script.shots.length > 0) {
+    const charById = new Map((script.characters ?? []).map((c) => [c.id, c.name]));
+    let cursor = 0;
+    beats = script.shots.map((shot) => {
+      const dur = Number.isFinite(shot.duration) && shot.duration > 0 ? shot.duration : 3;
+      const startSec = Number(cursor.toFixed(1));
+      const endSec = Number((cursor + dur).toFixed(1));
+      cursor = endSec;
+      return {
+        startSec,
+        endSec,
+        visual: shot.description || `Shot ${shot.shotId}`,
+        ...(shot.camera ? { camera: shot.camera } : {}),
+        ...(shot.voiceover ? { dialogue: shot.voiceover } : {}),
+        ...(shot.characterId && charById.get(shot.characterId) ? { speaker: charById.get(shot.characterId) } : {}),
+      };
+    });
+  }
+
+  // Resolve references: explicit payload > auto-collected from characterSheetUrl + productImages + shot keyframes
+  let references: HeroReferenceInput[] =
+    Array.isArray(heroCfg.references) && heroCfg.references.length > 0 ? heroCfg.references : [];
+  if (references.length === 0) {
+    const collected: HeroReferenceInput[] = [];
+    if (p.characterSheetUrl?.trim()) {
+      collected.push({ url: p.characterSheetUrl.trim(), role: "actor_identity" });
+    }
+    const productImgs = Array.isArray(project?.productImages) ? project.productImages : [];
+    productImgs.forEach((imgUrl, idx) => {
+      if (typeof imgUrl === "string" && imgUrl.trim()) {
+        collected.push({ url: imgUrl.trim(), role: idx === 0 ? "product_hero" : "product_angle" });
+      }
+    });
+    if (script && Array.isArray(script.shots)) {
+      const assetRows = await db
+        .select()
+        .from(assets)
+        .where(and(eq(assets.projectId, p.projectId), eq(assets.scriptId, script.id), eq(assets.selected, true)));
+      const byShot = new Map(assetRows.map((a) => [a.shotId, a]));
+      for (const shot of script.shots) {
+        const kf = shotKeyframe(byShot.get(shot.shotId));
+        if (kf && !collected.some((r) => r.url === kf)) {
+          collected.push({ url: kf, role: "scene_anchor", label: `Shot ${shot.shotId}` });
+        }
+      }
+    }
+    references = collected.slice(0, Math.min(preset.quotas.maxImages, preset.quotas.maxTotalRefs));
+  }
+
+  const productName =
+    heroCfg.productName?.trim() || project?.productName?.trim() || project?.name?.trim() || "Featured Product";
+  const lastBeatEnd = beats.length > 0 ? beats[beats.length - 1].endSec : preset.defaultSeconds;
+  const durationSeconds =
+    heroCfg.durationSeconds ??
+    Math.min(preset.maxSeconds, Math.max(preset.minSeconds, Math.ceil(lastBeatEnd)));
+
+  const plan = buildHeroShotPlan({
+    presetId: preset.id,
+    productName,
+    hook: heroCfg.hook,
+    durationSeconds,
+    aspectRatio: heroCfg.aspectRatio,
+    references,
+    beats,
+    locale: heroCfg.locale,
+    visualStyle: heroCfg.visualStyle,
+    soundDesign: heroCfg.soundDesign,
+  });
+
+  const platform = p.providerName || "atlas-cloud";
+  const configuredEndpoint = p.baseUrl?.trim() || (platform === "atlas-cloud" ? ATLAS_BASE_URL : "");
+  const url = URL.canParse(configuredEndpoint) ? new URL(configuredEndpoint) : undefined;
+  if (url) url.pathname = url.pathname.replace(/\/+$/, "");
+  const endpoint = url?.href || configuredEndpoint;
+  const opts = (p.options ?? {}) as { width?: number; height?: number };
+  const size = { width: opts.width ?? 720, height: opts.height ?? 1280 };
+  const rawCap = Number(p.spendCapUsd);
+  const cap = Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 0;
+  const checkCap = cap > 0 && p.acknowledgeOverCap !== true;
+
+  if (p.dryRun || p.confirmedPreviewKey !== undefined || checkCap) {
+    const official = platform === "atlas-cloud" && endpoint === ATLAS_BASE_URL;
+    let catalogIsCurrent = true;
+    const entries = official
+      ? await fetchAtlasCatalog(ATLAS_BASE_URL, {
+          onStatus: (status) => {
+            catalogIsCurrent = !status.fallback;
+          },
+        })
+      : [];
+    const entry = entries.find((item) => item.model === plan.preset.modelId);
+    const unitUsd = catalogIsCurrent ? parseUnitUsd(entry?.priceBase) : undefined;
+    const estimate = estimateFilmSpend(unitUsd, plan.durationSeconds, size);
+    const preview = {
+      dryRun: true,
+      heroShotMode: true,
+      presetId: plan.preset.id,
+      preset: plan.preset,
+      prompt: plan.prompt,
+      seconds: plan.durationSeconds,
+      model: plan.preset.modelId,
+      aspectRatio: plan.aspectRatio,
+      locale: plan.locale,
+      referenceSlots: plan.referenceSlots,
+      validation: plan.validation,
+      providerOptions: plan.providerOptions,
+      ...size,
+      platform: url?.host || platform,
+      ...(estimate && { estimate }),
+    };
+    const previewKey = createHash("sha256")
+      .update(JSON.stringify([p.projectId, script?.id ?? null, platform, endpoint, cap, preview]))
+      .digest("hex");
+    const reviewed = { ...preview, previewKey };
+    if (p.dryRun) return NextResponse.json(reviewed);
+    if (p.confirmedPreviewKey !== undefined && p.confirmedPreviewKey !== previewKey) {
+      return NextResponse.json(
+        {
+          code: "FILM_PREVIEW_CHANGED",
+          preview: reviewed,
+          error: errText(
+            req,
+            "全模态主角大片设置或报价已变化，请核对新预览后再生成。",
+            "The Hero Shot setup or estimate changed. Review the updated preview before generating."
+          ),
+        },
+        { status: 409 }
+      );
+    }
+    if (checkCap && !estimate) {
+      return apiError(
+        req,
+        `无法核实这条线路是否低于单次上限 $${cap}。请向服务商核对价格后明确确认。`,
+        `The rate for this endpoint is unknown. Check your provider's price and confirm the $${cap} spending limit override.`,
+        400
+      );
+    }
+    if (checkCap && estimate && estimate.maxUsd > cap) {
+      return apiError(
+        req,
+        `预估花费最高 $${estimate.maxUsd.toFixed(2)}，超过单次上限 $${cap}。请调整设置或明确确认本次费用。`,
+        `The estimate of up to $${estimate.maxUsd.toFixed(2)} exceeds the $${cap} per-run cap. Adjust settings or confirm override.`,
+        400
+      );
+    }
+  }
+
+  if (!plan.validation.ok) {
+    return NextResponse.json(
+      {
+        error: plan.validation.errors.join("; "),
+        heroShotMode: true,
+        presetId: plan.preset.id,
+        validation: plan.validation,
+      },
+      { status: 400 }
+    );
+  }
+
+  if (!p.providerName) {
+    return apiError(req, "缺少 provider", "Missing provider", 400);
+  }
+  const isLocalVideo = p.providerName === "local-video";
+  if (!isLocalVideo && !p.apiKey) {
+    return apiError(
+      req,
+      "缺少 API Key，请先在设置中配置视频平台",
+      "Missing API key — configure a video provider in settings first",
+      400
+    );
+  }
+  if (isLocalVideo && !configuredEndpoint) {
+    return apiError(req, "缺少本地视频服务地址（baseUrl）", "Missing local video baseUrl", 400);
+  }
+
+  const provider = createProvider({
+    name: p.providerName,
+    apiKey: p.apiKey ?? "",
+    baseUrl: configuredEndpoint,
+    ...(isLocalVideo ? { extra: { modelId: plan.preset.modelId } } : {}),
+  });
+
+  const firstFrameUrl = plan.providerOptions.firstFrameUrl
+    ? await toRemoteUsableImage(plan.providerOptions.firstFrameUrl)
+    : undefined;
+  const lastFrameUrl = plan.providerOptions.lastFrameUrl
+    ? await toRemoteUsableImage(plan.providerOptions.lastFrameUrl)
+    : undefined;
+  const referenceImageUrls = plan.providerOptions.referenceImageUrls
+    ? (await Promise.all(plan.providerOptions.referenceImageUrls.map(toRemoteUsableImage))).filter(
+        (u): u is string => Boolean(u)
+      )
+    : undefined;
+
+  const videoOptions = {
+    ...(p.options ?? {}),
+    ...plan.providerOptions,
+    ...(firstFrameUrl ? { firstFrameUrl } : {}),
+    ...(lastFrameUrl ? { lastFrameUrl } : {}),
+    ...(referenceImageUrls?.length ? { referenceImageUrls } : {}),
+    ...size,
+  };
+
+  const resolvedScriptId = script?.id ?? p.scriptId ?? "hero-shot";
+
+  if (!provider.submitVideoTask || !provider.waitForTask) {
+    const result = await provider.generateVideo(videoOptions);
+    const saved = await persistFilm(p.projectId, resolvedScriptId, result.videoUrls?.[0], plan.preset.modelId);
+    return NextResponse.json({
+      ...saved,
+      heroShotMode: true,
+      presetId: plan.preset.id,
+      taskId: result.taskId,
+      modelId: result.modelId,
+      seconds: plan.durationSeconds,
+      validation: plan.validation,
+    });
+  }
+
+  const { taskId, modelId } = await provider.submitVideoTask(videoOptions);
+  const rowId = await recordAiTask({
+    projectId: p.projectId,
+    ...(script?.id ? { scriptId: script.id } : {}),
+    provider: p.providerName,
+    model: modelId,
+    mediaType: "video",
+    mode: plan.providerOptions.mode,
+    prompt: plan.prompt,
+    taskId,
+  });
+
+  try {
+    const finalStatus = await provider.waitForTask(taskId, { interval: 5000 });
+    const result = finalStatus.result;
+    const videoUrl = result && "videoUrls" in result ? result.videoUrls?.[0] : undefined;
+    if (!videoUrl) {
+      await updateAiTask(rowId, { status: "unknown", error: "任务完成但未返回视频地址" });
+      return NextResponse.json(
+        {
+          error: errText(req, "任务完成但未返回视频地址", "Task completed but returned no video URL"),
+          heroShotMode: true,
+          presetId: plan.preset.id,
+          taskId,
+          modelId,
+          recoverable: true,
+        },
+        { status: 502 }
+      );
+    }
+    await updateAiTask(rowId, { status: "completed", resultUrls: [videoUrl], error: null });
+    const saved = await persistFilm(p.projectId, resolvedScriptId, videoUrl, modelId);
+    return NextResponse.json({
+      ...saved,
+      heroShotMode: true,
+      presetId: plan.preset.id,
+      taskId,
+      modelId,
+      seconds: plan.durationSeconds,
+      validation: plan.validation,
+    });
+  } catch (error) {
+    const failed = error instanceof ProviderError && error.code === "TASK_FAILED";
+    const message = error instanceof Error ? error.message : String(error);
+    await updateAiTask(rowId, { status: failed ? "failed" : "unknown", error: message });
+    return NextResponse.json(
+      {
+        error: failed
+          ? message
+          : errText(
+              req,
+              `${message}。任务 ID ${taskId} 已保存，请勿重复提交`,
+              `${message}. Task ID ${taskId} has been saved — do not resubmit`
+            ),
+        heroShotMode: true,
+        presetId: plan.preset.id,
+        taskId,
+        modelId,
+        recoverable: !failed,
+      },
+      { status: failed ? 500 : 504 }
+    );
+  }
 }

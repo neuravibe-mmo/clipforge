@@ -336,7 +336,7 @@ export default function VideoPage() {
       if (!tpl) return;
       applyStylePack({
         format: STYLE_PACK_FORMAT,
-        name: locale === "zh" ? tpl.name.zh : tpl.name.en,
+        name: locale === "zh" ? tpl.name.zh : locale === "vi" ? (tpl.name.vi ?? tpl.name.en) : tpl.name.en,
         compose: tpl.compose,
       });
       localStorage.setItem(adTemplateAppliedKey(id), "1");

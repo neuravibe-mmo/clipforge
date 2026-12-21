@@ -186,6 +186,12 @@ export interface GenModelTarget {
   baseUrl?: string;
 }
 
+/** 两个整片入口的预览和提交共用实际选中的视频线路与画幅。 */
+export function filmVideoRequest(target: GenModelTarget, params: VideoGenParams | undefined) {
+  const { provider, model, baseUrl } = target;
+  return { provider, model, baseUrl, options: buildVideoOptions({ ...(params ?? DEFAULT_VIDEO_PARAMS), aspectRatio: "9:16" }) };
+}
+
 /**
  * Resolve the configured default model to its provider + key by asking
  * /api/ai/models (same flow the assets page uses). Returns null when nothing
@@ -198,8 +204,8 @@ export async function resolveDefaultModelTarget(
   mediaType: GenMediaType
 ): Promise<GenModelTarget | null> {
   const enabled = Object.entries(providers)
-    .filter(([, p]) => p.enabled && p.apiKey)
-    .map(([name, p]) => ({ name, apiKey: p.apiKey!, baseUrl: p.baseUrl }));
+    .filter(([name, p]) => Boolean(p.enabled && (name === "local-video" ? p.baseUrl?.trim() : p.apiKey?.trim())))
+    .map(([name, p]) => ({ name, apiKey: p.apiKey ?? "", baseUrl: p.baseUrl }));
   if (enabled.length === 0 || !defaultModel) return null;
   try {
     const res = await fetch("/api/ai/models", {
